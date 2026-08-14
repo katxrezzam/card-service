@@ -72,8 +72,11 @@ public class CardServiceImpl implements CardService {
     }
 
     @Override
-    public Flux<CardResponse> findAll() {
-        return cardRepository.findAll().map(CardMapper::toResponse);
+    public Flux<CardResponse> findAll(String customerId) {
+        Flux<CreditCard> cards = customerId == null || customerId.isBlank()
+                ? cardRepository.findAll()
+                : cardRepository.findByCustomerId(customerId);
+        return cards.map(CardMapper::toResponse);
     }
 
     @Override
@@ -121,10 +124,25 @@ public class CardServiceImpl implements CardService {
     }
 
     @Override
-    public Flux<MovementResponse> findMovements(String cardId) {
+    public Flux<MovementResponse> findMovements(
+            String cardId, Instant from, Instant to, Integer limit) {
         return findEntityById(cardId)
-                .flatMapMany(card -> movementRepository.findByCardId(cardId))
+                .flatMapMany(card -> resolveMovements(cardId, from, to, limit))
                 .map(MovementMapper::toResponse);
+    }
+
+    private Flux<Movement> resolveMovements(
+            String cardId, Instant from, Instant to, Integer limit) {
+        if (limit != null) {
+            return movementRepository.findByCardIdOrderByTimestampDesc(cardId).take(limit);
+        }
+        if (from != null || to != null) {
+            return movementRepository.findByCardIdAndTimestampBetween(
+                    cardId,
+                    from != null ? from : Instant.EPOCH,
+                    to != null ? to : Instant.now());
+        }
+        return movementRepository.findByCardId(cardId);
     }
 
     @Override

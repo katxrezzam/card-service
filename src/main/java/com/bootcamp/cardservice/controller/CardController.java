@@ -7,6 +7,7 @@ import com.bootcamp.cardservice.dto.MovementRequest;
 import com.bootcamp.cardservice.dto.MovementResponse;
 import com.bootcamp.cardservice.service.CardService;
 import jakarta.validation.Valid;
+import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,8 +41,9 @@ public class CardController {
     }
 
     @GetMapping
-    public Flux<CardResponse> findAll() {
-        return cardService.findAll();
+    public Flux<CardResponse> findAll(
+            @RequestParam(required = false) String customerId) {
+        return cardService.findAll(customerId);
     }
 
     @GetMapping("/{id}")
@@ -70,8 +72,12 @@ public class CardController {
     }
 
     @GetMapping("/{id}/movements")
-    public Flux<MovementResponse> findMovements(@PathVariable String id) {
-        return cardService.findMovements(id);
+    public Flux<MovementResponse> findMovements(
+            @PathVariable String id,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
+            @RequestParam(required = false) Integer limit) {
+        return cardService.findMovements(id, from, to, limit);
     }
 
     @PostMapping("/{id}/consumptions")

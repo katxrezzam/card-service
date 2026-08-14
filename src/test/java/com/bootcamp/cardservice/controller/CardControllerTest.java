@@ -61,7 +61,8 @@ class CardControllerTest {
 
     @Test
     void getAll_retorna200() {
-        when(cardService.findAll()).thenReturn(reactor.core.publisher.Flux.just(sampleResponse()));
+        when(cardService.findAll(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(reactor.core.publisher.Flux.just(sampleResponse()));
 
         webTestClient.get().uri("/cards")
                 .exchange()

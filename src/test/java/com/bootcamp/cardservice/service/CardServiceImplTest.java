@@ -234,8 +234,56 @@ class CardServiceImplTest {
                 .amount(BigDecimal.TEN).usedAmountAfter(BigDecimal.TEN).timestamp(Instant.now()).build();
         when(movementRepository.findByCardId("card1")).thenReturn(reactor.core.publisher.Flux.just(m));
 
-        StepVerifier.create(service.findMovements("card1"))
+        StepVerifier.create(service.findMovements("card1", null, null, null))
                 .expectNextCount(1)
                 .verifyComplete();
+    }
+
+    @Test
+    void findMovements_conLimit_devuelveLosUltimosNOrdenados() {
+        when(cardRepository.findById("card1")).thenReturn(Mono.just(card("0.00")));
+        Movement m1 = Movement.builder().id("mv1").cardId("card1")
+                .type(com.bootcamp.cardservice.model.MovementType.CONSUMPTION)
+                .amount(BigDecimal.TEN).usedAmountAfter(BigDecimal.TEN).timestamp(Instant.now()).build();
+        when(movementRepository.findByCardIdOrderByTimestampDesc("card1"))
+                .thenReturn(reactor.core.publisher.Flux.just(m1));
+
+        StepVerifier.create(service.findMovements("card1", null, null, 10))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        org.mockito.Mockito.verify(movementRepository, org.mockito.Mockito.never())
+                .findByCardId(any());
+    }
+
+    @Test
+    void findMovements_conRangoDeFechas_filtraPorIntervalo() {
+        when(cardRepository.findById("card1")).thenReturn(Mono.just(card("0.00")));
+        Movement m1 = Movement.builder().id("mv1").cardId("card1")
+                .type(com.bootcamp.cardservice.model.MovementType.CONSUMPTION)
+                .amount(BigDecimal.TEN).usedAmountAfter(BigDecimal.TEN).timestamp(Instant.now()).build();
+        Instant from = Instant.now().minusSeconds(3600);
+        Instant to = Instant.now();
+        when(movementRepository.findByCardIdAndTimestampBetween("card1", from, to))
+                .thenReturn(reactor.core.publisher.Flux.just(m1));
+
+        StepVerifier.create(service.findMovements("card1", from, to, null))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        org.mockito.Mockito.verify(movementRepository, org.mockito.Mockito.never())
+                .findByCardId(any());
+    }
+
+    @Test
+    void findAll_conCustomerId_filtraPorCliente() {
+        when(cardRepository.findByCustomerId("cust1"))
+                .thenReturn(reactor.core.publisher.Flux.just(card("0.00")));
+
+        StepVerifier.create(service.findAll("cust1"))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        org.mockito.Mockito.verify(cardRepository, org.mockito.Mockito.never()).findAll();
     }
 }
