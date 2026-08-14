@@ -1,14 +1,5 @@
-server:
-  port: 8084
-
 spring:
   application:
     name: card-service
-  mongodb:
-    uri: mongodb://localhost:27017/carddb
-  data:
-    mongodb:
-      auto-index-creation: true
-
-customer-service:
-  base-url: http://localhost:8081
+  config:
+    import: "configserver:http://localhost:8888"

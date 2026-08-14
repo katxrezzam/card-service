@@ -1,6 +1,10 @@
 spring:
   application:
     name: card-service
+  cloud:
+    config:
+      import-check:
+        enabled: false
 
 customer-service:
   base-url: http://localhost:8081
