@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import com.bootcamp.cardservice.client.CreditClient;
 import com.bootcamp.cardservice.client.CustomerClient;
 import com.bootcamp.cardservice.dto.CardRequest;
 import com.bootcamp.cardservice.dto.CardUpdateRequest;
@@ -42,12 +43,14 @@ class CardServiceImplTest {
     private ReactiveMongoTemplate mongoTemplate;
     @Mock
     private CustomerClient customerClient;
+    @Mock
+    private CreditClient creditClient;
 
     private CardServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new CardServiceImpl(cardRepository, movementRepository, mongoTemplate, customerClient);
+        service = new CardServiceImpl(cardRepository, movementRepository, mongoTemplate, customerClient, creditClient);
     }
 
     private CreditCard card(String usedAmount) {
@@ -63,12 +66,41 @@ class CardServiceImplTest {
     void create_clienteValido_creaLaTarjeta() {
         CardRequest request = new CardRequest("cust1", new BigDecimal("500.00"));
         when(customerClient.getCustomer("cust1")).thenReturn(Mono.just(new CustomerInfo("cust1", CustomerType.PERSONAL)));
+        when(creditClient.hasOverdueDebt("cust1")).thenReturn(Mono.just(false));
         when(cardRepository.save(any(CreditCard.class))).thenReturn(Mono.just(card("0.00")));
 
         StepVerifier.create(service.create(request))
                 .expectNextMatches(response -> "card1".equals(response.id())
                         && response.availableCredit().compareTo(new BigDecimal("500.00")) == 0)
                 .verifyComplete();
+    }
+
+    @Test
+    void create_conDeudaVencida_falla() {
+        CardRequest request = new CardRequest("cust1", new BigDecimal("500.00"));
+        when(customerClient.getCustomer("cust1")).thenReturn(Mono.just(new CustomerInfo("cust1", CustomerType.PERSONAL)));
+        when(creditClient.hasOverdueDebt("cust1")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(service.create(request))
+                .expectError(InvalidBusinessRuleException.class)
+                .verify();
+
+        org.mockito.Mockito.verify(cardRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void create_creditServiceCaido_propagaError() {
+        CardRequest request = new CardRequest("cust1", new BigDecimal("500.00"));
+        when(customerClient.getCustomer("cust1")).thenReturn(Mono.just(new CustomerInfo("cust1", CustomerType.PERSONAL)));
+        when(creditClient.hasOverdueDebt("cust1")).thenReturn(Mono.error(
+                new com.bootcamp.cardservice.exception.CreditServiceUnavailableException(
+                        "cust1", new RuntimeException("timeout"))));
+
+        StepVerifier.create(service.create(request))
+                .expectError(com.bootcamp.cardservice.exception.CreditServiceUnavailableException.class)
+                .verify();
+
+        org.mockito.Mockito.verify(cardRepository, org.mockito.Mockito.never()).save(any());
     }
 
     @Test

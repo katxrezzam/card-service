@@ -42,6 +42,14 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), exchange);
     }
 
+    /** credit-service no disponible (circuito abierto/timeout/error tecnico): 503. */
+    @ExceptionHandler(CreditServiceUnavailableException.class)
+    public ResponseEntity<ErrorResponse> handleCreditServiceUnavailable(
+            CreditServiceUnavailableException ex, ServerWebExchange exchange) {
+        log.error("credit-service no disponible, correlationId={}", correlationId(exchange), ex);
+        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), exchange);
+    }
+
     /** Violacion de una regla de negocio (D8): 400. */
     @ExceptionHandler(InvalidBusinessRuleException.class)
     public ResponseEntity<ErrorResponse> handleInvalidRule(

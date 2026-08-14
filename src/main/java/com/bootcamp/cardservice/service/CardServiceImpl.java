@@ -1,5 +1,6 @@
 package com.bootcamp.cardservice.service;
 
+import com.bootcamp.cardservice.client.CreditClient;
 import com.bootcamp.cardservice.client.CustomerClient;
 import com.bootcamp.cardservice.dto.CardMapper;
 import com.bootcamp.cardservice.dto.CardRequest;
@@ -48,27 +49,42 @@ public class CardServiceImpl implements CardService {
     private final MovementRepository movementRepository;
     private final ReactiveMongoTemplate mongoTemplate;
     private final CustomerClient customerClient;
+    private final CreditClient creditClient;
 
-    /** Inyecta repositorios, la plantilla Mongo para updates atomicos y el cliente
-     * de customer-service. */
+    /** Inyecta repositorios, la plantilla Mongo para updates atomicos y los clientes
+     * de customer-service y credit-service. */
     public CardServiceImpl(
             CardRepository cardRepository,
             MovementRepository movementRepository,
             ReactiveMongoTemplate mongoTemplate,
-            CustomerClient customerClient) {
+            CustomerClient customerClient,
+            CreditClient creditClient) {
         this.cardRepository = cardRepository;
         this.movementRepository = movementRepository;
         this.mongoTemplate = mongoTemplate;
         this.customerClient = customerClient;
+        this.creditClient = creditClient;
     }
 
     @Override
     public Mono<CardResponse> create(CardRequest request) {
         return customerClient.getCustomer(request.customerId())
+                .then(Mono.defer(() -> validateNoOverdueDebt(request.customerId())))
                 .then(Mono.defer(() -> cardRepository.save(CardMapper.toEntity(request))))
                 .doOnNext(saved -> log.info(
                         "Tarjeta creada id={} customerId={}", saved.getId(), saved.getCustomerId()))
                 .map(CardMapper::toResponse);
+    }
+
+    /** Bloquea el alta de una tarjeta si el cliente tiene deuda vencida en cualquier credito
+     * (D8, Fase III: "no podra adquirir un producto"). */
+    private Mono<Void> validateNoOverdueDebt(String customerId) {
+        return creditClient.hasOverdueDebt(customerId)
+                .flatMap(overdue -> overdue
+                        ? Mono.<Void>error(new InvalidBusinessRuleException(
+                                "El cliente tiene una deuda vencida y no puede adquirir "
+                                        + "productos nuevos"))
+                        : Mono.empty());
     }
 
     @Override
