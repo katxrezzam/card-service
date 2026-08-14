@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
@@ -46,6 +47,14 @@ public class CardController {
     @GetMapping("/{id}")
     public Mono<CardResponse> findById(@PathVariable String id) {
         return cardService.findById(id);
+    }
+
+    /** Consumido por account-service para el requisito de tarjeta de credito de los perfiles
+     * VIP/PYME (D8/D5). Mapeo literal antes del path variable /{id}, asi que Spring lo resuelve
+     * por especificidad y no colisiona. */
+    @GetMapping("/exists")
+    public Mono<Boolean> existsForCustomer(@RequestParam String customerId) {
+        return cardService.hasCardForCustomer(customerId);
     }
 
     @PutMapping("/{id}")

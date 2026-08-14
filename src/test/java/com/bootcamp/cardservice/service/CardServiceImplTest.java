@@ -80,6 +80,25 @@ class CardServiceImplTest {
                 .verify();
     }
 
+    // consumido por account-service (CardClient) para el requisito de tarjeta de los perfiles VIP/PYME
+    @Test
+    void hasCardForCustomer_conTarjeta_devuelveTrue() {
+        when(cardRepository.findByCustomerId("cust1")).thenReturn(reactor.core.publisher.Flux.just(card("0.00")));
+
+        StepVerifier.create(service.hasCardForCustomer("cust1"))
+                .expectNext(true)
+                .verifyComplete();
+    }
+
+    @Test
+    void hasCardForCustomer_sinTarjeta_devuelveFalse() {
+        when(cardRepository.findByCustomerId("cust-sin-tarjeta")).thenReturn(reactor.core.publisher.Flux.empty());
+
+        StepVerifier.create(service.hasCardForCustomer("cust-sin-tarjeta"))
+                .expectNext(false)
+                .verifyComplete();
+    }
+
     @Test
     void update_conMovimientos_falla() {
         when(cardRepository.findById("card1")).thenReturn(Mono.just(card("0.00")));

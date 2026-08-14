@@ -26,4 +26,8 @@ public interface CardService {
     Mono<MovementResponse> consume(String cardId, MovementRequest request, String idempotencyKey);
 
     Mono<MovementResponse> pay(String cardId, MovementRequest request, String idempotencyKey);
+
+    /** true si el cliente tiene al menos una tarjeta de credito con el banco. Lo consume
+     * account-service para el requisito de los perfiles VIP/PYME (D8/D5). */
+    Mono<Boolean> hasCardForCustomer(String customerId);
 }

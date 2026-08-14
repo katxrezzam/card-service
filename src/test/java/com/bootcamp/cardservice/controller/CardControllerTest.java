@@ -76,4 +76,16 @@ class CardControllerTest {
                 .exchange()
                 .expectStatus().is4xxClientError();
     }
+
+    @Test
+    void existsForCustomer_conTarjeta_devuelveTrue() {
+        when(cardService.hasCardForCustomer("cust1")).thenReturn(Mono.just(true));
+
+        webTestClient.get().uri(uriBuilder -> uriBuilder.path("/cards/exists")
+                        .queryParam("customerId", "cust1").build())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(Boolean.class)
+                .isEqualTo(true);
+    }
 }

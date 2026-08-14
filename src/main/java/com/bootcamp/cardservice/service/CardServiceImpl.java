@@ -77,6 +77,11 @@ public class CardServiceImpl implements CardService {
     }
 
     @Override
+    public Mono<Boolean> hasCardForCustomer(String customerId) {
+        return cardRepository.findByCustomerId(customerId).hasElements();
+    }
+
+    @Override
     public Mono<CardResponse> findById(String id) {
         return findEntityById(id).map(CardMapper::toResponse);
     }
