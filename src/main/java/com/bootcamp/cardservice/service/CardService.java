@@ -1,0 +1,28 @@
+package com.bootcamp.cardservice.service;
+
+import com.bootcamp.cardservice.dto.CardRequest;
+import com.bootcamp.cardservice.dto.CardResponse;
+import com.bootcamp.cardservice.dto.CardUpdateRequest;
+import com.bootcamp.cardservice.dto.MovementRequest;
+import com.bootcamp.cardservice.dto.MovementResponse;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+public interface CardService {
+
+    Mono<CardResponse> create(CardRequest request);
+
+    Flux<CardResponse> findAll();
+
+    Mono<CardResponse> findById(String id);
+
+    Mono<CardResponse> update(String id, CardUpdateRequest request);
+
+    Mono<Void> delete(String id);
+
+    Flux<MovementResponse> findMovements(String cardId);
+
+    Mono<MovementResponse> consume(String cardId, MovementRequest request, String idempotencyKey);
+
+    Mono<MovementResponse> pay(String cardId, MovementRequest request, String idempotencyKey);
+}
