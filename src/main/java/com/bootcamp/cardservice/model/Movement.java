@@ -11,7 +11,8 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-/** Consumo o pago de una tarjeta (D4: vive en card-service, no en un servicio de movimientos aparte). */
+/** Consumo o pago de una tarjeta (D4: vive en card-service, no en un servicio de
+ * movimientos aparte). */
 @Document(collection = "movements")
 @Getter
 @Setter

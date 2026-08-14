@@ -5,6 +5,7 @@ import org.springframework.data.mongodb.repository.ReactiveMongoRepository;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+/** Acceso reactivo a la coleccion de movimientos (consumos y pagos de tarjetas). */
 public interface MovementRepository extends ReactiveMongoRepository<Movement, String> {
 
     Flux<Movement> findByCardId(String cardId);

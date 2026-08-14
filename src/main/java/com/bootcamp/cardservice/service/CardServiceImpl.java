@@ -49,6 +49,8 @@ public class CardServiceImpl implements CardService {
     private final ReactiveMongoTemplate mongoTemplate;
     private final CustomerClient customerClient;
 
+    /** Inyecta repositorios, la plantilla Mongo para updates atomicos y el cliente
+     * de customer-service. */
     public CardServiceImpl(
             CardRepository cardRepository,
             MovementRepository movementRepository,
@@ -64,7 +66,8 @@ public class CardServiceImpl implements CardService {
     public Mono<CardResponse> create(CardRequest request) {
         return customerClient.getCustomer(request.customerId())
                 .then(Mono.defer(() -> cardRepository.save(CardMapper.toEntity(request))))
-                .doOnNext(saved -> log.info("Tarjeta creada id={} customerId={}", saved.getId(), saved.getCustomerId()))
+                .doOnNext(saved -> log.info(
+                        "Tarjeta creada id={} customerId={}", saved.getId(), saved.getCustomerId()))
                 .map(CardMapper::toResponse);
     }
 
@@ -85,7 +88,8 @@ public class CardServiceImpl implements CardService {
                         .flatMap(hasMovements -> {
                             if (hasMovements) {
                                 return Mono.<CreditCard>error(new InvalidBusinessRuleException(
-                                        "No se puede modificar una tarjeta que ya tiene movimientos"));
+                                        "No se puede modificar una tarjeta que ya tiene "
+                                                + "movimientos"));
                             }
                             existing.setCreditLimit(request.creditLimit());
                             return cardRepository.save(existing);
@@ -98,9 +102,12 @@ public class CardServiceImpl implements CardService {
     public Mono<Void> delete(String id) {
         return findEntityById(id)
                 .flatMap(card -> {
-                    if (card.getUsedAmount() != null && card.getUsedAmount().compareTo(BigDecimal.ZERO) != 0) {
+                    boolean hasBalance = card.getUsedAmount() != null
+                            && card.getUsedAmount().compareTo(BigDecimal.ZERO) != 0;
+                    if (hasBalance) {
                         return Mono.<CreditCard>error(new InvalidBusinessRuleException(
-                                "No se puede eliminar una tarjeta con saldo consumido pendiente de pago"));
+                                "No se puede eliminar una tarjeta con saldo consumido "
+                                        + "pendiente de pago"));
                     }
                     return Mono.just(card);
                 })
@@ -116,12 +123,14 @@ public class CardServiceImpl implements CardService {
     }
 
     @Override
-    public Mono<MovementResponse> consume(String cardId, MovementRequest request, String idempotencyKey) {
+    public Mono<MovementResponse> consume(
+            String cardId, MovementRequest request, String idempotencyKey) {
         return processMovement(cardId, request, idempotencyKey, MovementType.CONSUMPTION);
     }
 
     @Override
-    public Mono<MovementResponse> pay(String cardId, MovementRequest request, String idempotencyKey) {
+    public Mono<MovementResponse> pay(
+            String cardId, MovementRequest request, String idempotencyKey) {
         return processMovement(cardId, request, idempotencyKey, MovementType.PAYMENT);
     }
 
@@ -140,14 +149,16 @@ public class CardServiceImpl implements CardService {
         }
         return findEntityByIdempotencyKey(idempotencyKey)
                 .map(MovementMapper::toResponse)
-                .switchIfEmpty(Mono.defer(() -> executeMovement(cardId, request, idempotencyKey, type)));
+                .switchIfEmpty(Mono.defer(
+                        () -> executeMovement(cardId, request, idempotencyKey, type)));
     }
 
     private Mono<MovementResponse> executeMovement(
             String cardId, MovementRequest request, String idempotencyKey, MovementType type) {
         return findEntityById(cardId)
                 .flatMap(card -> applyMovement(card, request.amount(), type))
-                .flatMap(updatedCard -> recordMovement(updatedCard, request.amount(), idempotencyKey, type))
+                .flatMap(updatedCard -> recordMovement(
+                        updatedCard, request.amount(), idempotencyKey, type))
                 .doOnNext(movement -> log.info("Movimiento {} registrado cardId={}", type, cardId))
                 .map(MovementMapper::toResponse);
     }
@@ -176,15 +187,18 @@ public class CardServiceImpl implements CardService {
             update.inc("usedAmount", amount.negate());
         }
 
+        FindAndModifyOptions options = FindAndModifyOptions.options().returnNew(true);
         return mongoTemplate
-                .findAndModify(query, update, FindAndModifyOptions.options().returnNew(true), CreditCard.class)
+                .findAndModify(query, update, options, CreditCard.class)
                 .switchIfEmpty(Mono.defer(() -> type == MovementType.CONSUMPTION
                         ? Mono.error(new InsufficientCreditException(card.getId()))
                         : Mono.error(new InvalidBusinessRuleException(
-                                "No se puede pagar mas de lo adeudado en la tarjeta " + card.getId()))));
+                                "No se puede pagar mas de lo adeudado en la tarjeta "
+                                        + card.getId()))));
     }
 
-    private Mono<Movement> recordMovement(CreditCard card, BigDecimal amount, String idempotencyKey, MovementType type) {
+    private Mono<Movement> recordMovement(
+            CreditCard card, BigDecimal amount, String idempotencyKey, MovementType type) {
         Movement movement = Movement.builder()
                 .cardId(card.getId())
                 .type(type)

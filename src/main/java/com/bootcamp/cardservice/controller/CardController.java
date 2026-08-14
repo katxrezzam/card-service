@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+/** Endpoints REST de tarjetas de credito: CRUD, consumos y pagos. */
 @RestController
 @RequestMapping("/cards")
 public class CardController {
@@ -48,7 +49,8 @@ public class CardController {
     }
 
     @PutMapping("/{id}")
-    public Mono<CardResponse> update(@PathVariable String id, @Valid @RequestBody CardUpdateRequest request) {
+    public Mono<CardResponse> update(
+            @PathVariable String id, @Valid @RequestBody CardUpdateRequest request) {
         return cardService.update(id, request);
     }
 

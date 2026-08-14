@@ -8,6 +8,7 @@ import com.bootcamp.cardservice.dto.MovementResponse;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+/** Casos de uso de negocio sobre tarjetas de credito: CRUD + consumos y pagos. */
 public interface CardService {
 
     Mono<CardResponse> create(CardRequest request);
