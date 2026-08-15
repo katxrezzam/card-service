@@ -15,6 +15,7 @@ import com.bootcamp.cardservice.dto.CardRequest;
 import com.bootcamp.cardservice.dto.CardUpdateRequest;
 import com.bootcamp.cardservice.dto.CustomerInfo;
 import com.bootcamp.cardservice.dto.MovementRequest;
+import com.bootcamp.cardservice.event.CardEventPublisher;
 import com.bootcamp.cardservice.exception.AccountDebitRejectedException;
 import com.bootcamp.cardservice.exception.CardNotFoundException;
 import com.bootcamp.cardservice.exception.InsufficientCreditException;
@@ -60,6 +61,8 @@ class CardServiceImplTest {
     private CreditClient creditClient;
     @Mock
     private AccountClient accountClient;
+    @Mock
+    private CardEventPublisher eventPublisher;
 
     private CardServiceImpl service;
 
@@ -67,7 +70,7 @@ class CardServiceImplTest {
     void setUp() {
         service = new CardServiceImpl(cardRepository, movementRepository,
                 movementCompensationRepository, mongoTemplate, customerClient, creditClient,
-                accountClient);
+                accountClient, eventPublisher);
         // default: ninguna Idempotency-Key esta compensada - los tests puntuales que necesiten
         // lo contrario lo sobreescriben.
         lenient().when(movementCompensationRepository.findByIdempotencyKey(any()))

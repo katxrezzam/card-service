@@ -64,6 +64,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
+        <!-- Productor de eventos a Kafka (Entrega 2 de yanki-service, D8 Fase III): yanki-service
+             es un microservicio nuevo y no puede consultar card-service por REST para validar la
+             asociacion de una tarjeta de debito, se entera por evento (mismo patron que
+             customer-service -> auth-service). OJO Spring Boot 4: el artefacto crudo spring-kafka
+             no trae la autoconfiguracion, hace falta el starter para que Boot registre
+             KafkaTemplate (ver CONVENTIONS.md). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -74,6 +84,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-webflux-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

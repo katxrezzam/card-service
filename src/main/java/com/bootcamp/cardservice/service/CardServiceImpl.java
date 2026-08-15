@@ -10,6 +10,8 @@ import com.bootcamp.cardservice.dto.CardUpdateRequest;
 import com.bootcamp.cardservice.dto.MovementMapper;
 import com.bootcamp.cardservice.dto.MovementRequest;
 import com.bootcamp.cardservice.dto.MovementResponse;
+import com.bootcamp.cardservice.event.CardEventPublisher;
+import com.bootcamp.cardservice.event.CardEventType;
 import com.bootcamp.cardservice.exception.CardNotFoundException;
 import com.bootcamp.cardservice.exception.InsufficientCreditException;
 import com.bootcamp.cardservice.exception.InvalidBusinessRuleException;
@@ -56,9 +58,11 @@ public class CardServiceImpl implements CardService {
     private final CustomerClient customerClient;
     private final CreditClient creditClient;
     private final AccountClient accountClient;
+    private final CardEventPublisher eventPublisher;
 
-    /** Inyecta repositorios, la plantilla Mongo para updates atomicos y los clientes
-     * de customer-service, credit-service y account-service. */
+    /** Inyecta repositorios, la plantilla Mongo para updates atomicos, los clientes
+     * de customer-service/credit-service/account-service y el productor de eventos a Kafka
+     * (Entrega 2 de yanki-service). */
     public CardServiceImpl(
             CardRepository cardRepository,
             MovementRepository movementRepository,
@@ -66,7 +70,8 @@ public class CardServiceImpl implements CardService {
             ReactiveMongoTemplate mongoTemplate,
             CustomerClient customerClient,
             CreditClient creditClient,
-            AccountClient accountClient) {
+            AccountClient accountClient,
+            CardEventPublisher eventPublisher) {
         this.cardRepository = cardRepository;
         this.movementRepository = movementRepository;
         this.movementCompensationRepository = movementCompensationRepository;
@@ -74,6 +79,7 @@ public class CardServiceImpl implements CardService {
         this.customerClient = customerClient;
         this.creditClient = creditClient;
         this.accountClient = accountClient;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -82,9 +88,11 @@ public class CardServiceImpl implements CardService {
                 .then(Mono.defer(() -> validateNoOverdueDebt(request.customerId())))
                 .then(Mono.defer(() -> validateCardTypeRequest(request)))
                 .then(Mono.defer(() -> cardRepository.save(CardMapper.toEntity(request))))
-                .doOnNext(saved -> log.info(
-                        "Tarjeta creada id={} customerId={} cardType={}",
-                        saved.getId(), saved.getCustomerId(), saved.getCardType()))
+                .doOnNext(saved -> {
+                    log.info("Tarjeta creada id={} customerId={} cardType={}",
+                            saved.getId(), saved.getCustomerId(), saved.getCardType());
+                    eventPublisher.publish(saved, CardEventType.CREATED);
+                })
                 .map(CardMapper::toResponse);
     }
 
@@ -176,7 +184,10 @@ public class CardServiceImpl implements CardService {
                                 return cardRepository.save(existing);
                             });
                 })
-                .doOnNext(saved -> log.info("Tarjeta actualizada id={}", saved.getId()))
+                .doOnNext(saved -> {
+                    log.info("Tarjeta actualizada id={}", saved.getId());
+                    eventPublisher.publish(saved, CardEventType.UPDATED);
+                })
                 .map(CardMapper::toResponse);
     }
 
@@ -193,8 +204,12 @@ public class CardServiceImpl implements CardService {
                     }
                     return Mono.just(card);
                 })
-                .flatMap(cardRepository::delete)
-                .doOnSuccess(v -> log.info("Tarjeta eliminada id={}", id));
+                .flatMap(card -> cardRepository.delete(card).thenReturn(card))
+                .doOnNext(card -> {
+                    log.info("Tarjeta eliminada id={}", id);
+                    eventPublisher.publish(card, CardEventType.DELETED);
+                })
+                .then();
     }
 
     @Override
