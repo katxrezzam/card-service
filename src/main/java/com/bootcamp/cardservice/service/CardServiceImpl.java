@@ -1,5 +1,6 @@
 package com.bootcamp.cardservice.service;
 
+import com.bootcamp.cardservice.client.AccountClient;
 import com.bootcamp.cardservice.client.CreditClient;
 import com.bootcamp.cardservice.client.CustomerClient;
 import com.bootcamp.cardservice.dto.CardMapper;
@@ -12,10 +13,13 @@ import com.bootcamp.cardservice.dto.MovementResponse;
 import com.bootcamp.cardservice.exception.CardNotFoundException;
 import com.bootcamp.cardservice.exception.InsufficientCreditException;
 import com.bootcamp.cardservice.exception.InvalidBusinessRuleException;
-import com.bootcamp.cardservice.model.CreditCard;
+import com.bootcamp.cardservice.model.Card;
+import com.bootcamp.cardservice.model.CardType;
 import com.bootcamp.cardservice.model.Movement;
+import com.bootcamp.cardservice.model.MovementCompensation;
 import com.bootcamp.cardservice.model.MovementType;
 import com.bootcamp.cardservice.repository.CardRepository;
+import com.bootcamp.cardservice.repository.MovementCompensationRepository;
 import com.bootcamp.cardservice.repository.MovementRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -35,10 +39,10 @@ import reactor.core.publisher.Mono;
  * validaciones diferidas con Mono.defer, updates atomicos de Mongo para los cambios de saldo
  * (nunca read-modify-write en Java), idempotencia obligatoria en consumos y pagos.
  *
- * <p>Nota sobre atomicidad de consume(): creditLimit es inmutable una vez que la tarjeta tiene
- * algun movimiento (update() lo bloquea en ese caso - ver mas abajo), asi que leerlo antes del
- * update atomico y usarlo como constante en el filtro es seguro: no puede cambiar por debajo
- * mientras se procesa el consumo.
+ * <p>Nota sobre atomicidad de consume() en CREDIT: creditLimit es inmutable una vez que la
+ * tarjeta tiene algun movimiento (update() lo bloquea en ese caso - ver mas abajo), asi que
+ * leerlo antes del update atomico y usarlo como constante en el filtro es seguro: no puede
+ * cambiar por debajo mientras se procesa el consumo.
  */
 @Service
 public class CardServiceImpl implements CardService {
@@ -47,32 +51,40 @@ public class CardServiceImpl implements CardService {
 
     private final CardRepository cardRepository;
     private final MovementRepository movementRepository;
+    private final MovementCompensationRepository movementCompensationRepository;
     private final ReactiveMongoTemplate mongoTemplate;
     private final CustomerClient customerClient;
     private final CreditClient creditClient;
+    private final AccountClient accountClient;
 
     /** Inyecta repositorios, la plantilla Mongo para updates atomicos y los clientes
-     * de customer-service y credit-service. */
+     * de customer-service, credit-service y account-service. */
     public CardServiceImpl(
             CardRepository cardRepository,
             MovementRepository movementRepository,
+            MovementCompensationRepository movementCompensationRepository,
             ReactiveMongoTemplate mongoTemplate,
             CustomerClient customerClient,
-            CreditClient creditClient) {
+            CreditClient creditClient,
+            AccountClient accountClient) {
         this.cardRepository = cardRepository;
         this.movementRepository = movementRepository;
+        this.movementCompensationRepository = movementCompensationRepository;
         this.mongoTemplate = mongoTemplate;
         this.customerClient = customerClient;
         this.creditClient = creditClient;
+        this.accountClient = accountClient;
     }
 
     @Override
     public Mono<CardResponse> create(CardRequest request) {
         return customerClient.getCustomer(request.customerId())
                 .then(Mono.defer(() -> validateNoOverdueDebt(request.customerId())))
+                .then(Mono.defer(() -> validateCardTypeRequest(request)))
                 .then(Mono.defer(() -> cardRepository.save(CardMapper.toEntity(request))))
                 .doOnNext(saved -> log.info(
-                        "Tarjeta creada id={} customerId={}", saved.getId(), saved.getCustomerId()))
+                        "Tarjeta creada id={} customerId={} cardType={}",
+                        saved.getId(), saved.getCustomerId(), saved.getCardType()))
                 .map(CardMapper::toResponse);
     }
 
@@ -87,9 +99,48 @@ public class CardServiceImpl implements CardService {
                         : Mono.empty());
     }
 
+    /**
+     * CREDIT exige creditLimit (sin accountId); DEBIT exige accountId de una cuenta existente
+     * que pertenezca al mismo cliente (sin creditLimit) - D8, Fase III. Los chequeos locales
+     * (baratos) van antes que la validacion remota de la cuenta.
+     */
+    private Mono<Void> validateCardTypeRequest(CardRequest request) {
+        return Mono.defer(() -> {
+            if (request.cardType() == CardType.CREDIT) {
+                if (request.creditLimit() == null) {
+                    return Mono.error(new InvalidBusinessRuleException(
+                            "creditLimit es obligatorio para una tarjeta de credito"));
+                }
+                if (request.accountId() != null && !request.accountId().isBlank()) {
+                    return Mono.error(new InvalidBusinessRuleException(
+                            "Una tarjeta de credito no admite accountId"));
+                }
+                return Mono.empty();
+            }
+            if (request.creditLimit() != null) {
+                return Mono.error(new InvalidBusinessRuleException(
+                        "Una tarjeta de debito no admite creditLimit"));
+            }
+            if (request.accountId() == null || request.accountId().isBlank()) {
+                return Mono.error(new InvalidBusinessRuleException(
+                        "accountId es obligatorio para una tarjeta de debito"));
+            }
+            return validateAccountOwnership(request.customerId(), request.accountId());
+        });
+    }
+
+    private Mono<Void> validateAccountOwnership(String customerId, String accountId) {
+        return accountClient.getAccount(accountId)
+                .flatMap(account -> account.holders().contains(customerId)
+                        ? Mono.<Void>empty()
+                        : Mono.error(new InvalidBusinessRuleException(
+                                "La cuenta " + accountId + " no pertenece al cliente "
+                                        + customerId)));
+    }
+
     @Override
     public Flux<CardResponse> findAll(String customerId) {
-        Flux<CreditCard> cards = customerId == null || customerId.isBlank()
+        Flux<Card> cards = customerId == null || customerId.isBlank()
                 ? cardRepository.findAll()
                 : cardRepository.findByCustomerId(customerId);
         return cards.map(CardMapper::toResponse);
@@ -97,7 +148,8 @@ public class CardServiceImpl implements CardService {
 
     @Override
     public Mono<Boolean> hasCardForCustomer(String customerId) {
-        return cardRepository.findByCustomerId(customerId).hasElements();
+        return cardRepository.findByCustomerIdAndCardType(customerId, CardType.CREDIT)
+                .hasElements();
     }
 
     @Override
@@ -108,16 +160,22 @@ public class CardServiceImpl implements CardService {
     @Override
     public Mono<CardResponse> update(String id, CardUpdateRequest request) {
         return findEntityById(id)
-                .flatMap(existing -> movementRepository.existsByCardId(id)
-                        .flatMap(hasMovements -> {
-                            if (hasMovements) {
-                                return Mono.<CreditCard>error(new InvalidBusinessRuleException(
-                                        "No se puede modificar una tarjeta que ya tiene "
-                                                + "movimientos"));
-                            }
-                            existing.setCreditLimit(request.creditLimit());
-                            return cardRepository.save(existing);
-                        }))
+                .flatMap(existing -> {
+                    if (existing.getCardType() != CardType.CREDIT) {
+                        return Mono.<Card>error(new InvalidBusinessRuleException(
+                                "Las tarjetas de debito no tienen creditLimit para actualizar"));
+                    }
+                    return movementRepository.existsByCardId(id)
+                            .flatMap(hasMovements -> {
+                                if (hasMovements) {
+                                    return Mono.<Card>error(new InvalidBusinessRuleException(
+                                            "No se puede modificar una tarjeta que ya tiene "
+                                                    + "movimientos"));
+                                }
+                                existing.setCreditLimit(request.creditLimit());
+                                return cardRepository.save(existing);
+                            });
+                })
                 .doOnNext(saved -> log.info("Tarjeta actualizada id={}", saved.getId()))
                 .map(CardMapper::toResponse);
     }
@@ -129,7 +187,7 @@ public class CardServiceImpl implements CardService {
                     boolean hasBalance = card.getUsedAmount() != null
                             && card.getUsedAmount().compareTo(BigDecimal.ZERO) != 0;
                     if (hasBalance) {
-                        return Mono.<CreditCard>error(new InvalidBusinessRuleException(
+                        return Mono.<Card>error(new InvalidBusinessRuleException(
                                 "No se puede eliminar una tarjeta con saldo consumido "
                                         + "pendiente de pago"));
                     }
@@ -188,21 +246,109 @@ public class CardServiceImpl implements CardService {
         }
         return findEntityByIdempotencyKey(idempotencyKey)
                 .map(MovementMapper::toResponse)
-                .switchIfEmpty(Mono.defer(
-                        () -> executeMovement(cardId, request, idempotencyKey, type)));
+                .switchIfEmpty(Mono.defer(() -> executeMovementOrRejectReplay(
+                        cardId, request, idempotencyKey, type)));
     }
 
-    private Mono<MovementResponse> executeMovement(
+    /**
+     * Si esta Idempotency-Key ya se intento con una compra de debito y termino compensada,
+     * rechaza el reintento con un error explicito en vez de dejarlo pasar: account-service es
+     * idempotente por clave y devolveria el retiro ya cacheado SIN volver a debitar, pero el
+     * movimiento local si se registraria de nuevo - una compra "gratis". Mismo espiritu que el
+     * "reintentar con clave nueva" ya documentado para transferencias y para pagos de credito de
+     * terceros, resuelto aca con {@link MovementCompensation} en vez de una consulta remota a
+     * account-service.
+     */
+    private Mono<MovementResponse> executeMovementOrRejectReplay(
             String cardId, MovementRequest request, String idempotencyKey, MovementType type) {
-        return findEntityById(cardId)
-                .flatMap(card -> applyMovement(card, request.amount(), type))
-                .flatMap(updatedCard -> recordMovement(
-                        updatedCard, request.amount(), idempotencyKey, type))
-                .doOnNext(movement -> log.info("Movimiento {} registrado cardId={}", type, cardId))
+        return movementCompensationRepository.findByIdempotencyKey(idempotencyKey)
+                .flatMap(existing -> Mono.<MovementResponse>error(new InvalidBusinessRuleException(
+                        "Este movimiento ya se intento con esta Idempotency-Key y no se pudo "
+                                + "completar (se revirtio el debito) - reintente con una clave "
+                                + "nueva")))
+                .switchIfEmpty(Mono.defer(() -> findEntityById(cardId)
+                        .flatMap(card -> dispatchMovement(card, request, idempotencyKey, type))));
+    }
+
+    /** CREDIT sigue el flujo local de siempre (saldo propio). DEBIT no tiene deuda que pagar
+     * (rechaza PAYMENT) y una compra debita la cuenta asociada de verdad (D8, Fase III). */
+    private Mono<MovementResponse> dispatchMovement(
+            Card card, MovementRequest request, String idempotencyKey, MovementType type) {
+        if (card.getCardType() == CardType.DEBIT) {
+            if (type == MovementType.PAYMENT) {
+                return Mono.error(new InvalidBusinessRuleException(
+                        "Las tarjetas de debito no tienen deuda que pagar"));
+            }
+            return executeDebitPurchase(card, request.amount(), idempotencyKey);
+        }
+        return executeCreditMovement(card, request.amount(), idempotencyKey, type);
+    }
+
+    private Mono<MovementResponse> executeCreditMovement(
+            Card card, BigDecimal amount, String idempotencyKey, MovementType type) {
+        return applyMovement(card, amount, type)
+                .flatMap(updatedCard -> recordMovement(updatedCard, amount, idempotencyKey, type))
+                .doOnNext(movement -> log.info(
+                        "Movimiento {} registrado cardId={}", type, card.getId()))
                 .map(MovementMapper::toResponse);
     }
 
-    private Mono<CreditCard> findEntityById(String id) {
+    /**
+     * Orden: debita la cuenta asociada (remoto, mueve plata real) -> registra la compra local.
+     * Si el registro local falla despues de debitar, compensa revirtiendo el debito (Saga local
+     * con compensacion cross-servicio - D6/D7, mismo patron que credit-service).
+     */
+    private Mono<MovementResponse> executeDebitPurchase(
+            Card card, BigDecimal amount, String idempotencyKey) {
+        return accountClient.withdraw(card.getAccountId(), amount, idempotencyKey + ":withdrawal")
+                .then(Mono.defer(() -> recordMovement(
+                                card, amount, idempotencyKey, MovementType.CONSUMPTION)
+                        .doOnNext(movement -> log.info(
+                                "Compra con debito registrada cardId={}", card.getId()))
+                        .map(MovementMapper::toResponse)
+                        .onErrorResume(ex -> compensateDebit(card, amount, idempotencyKey, ex))));
+    }
+
+    /**
+     * La compra no se pudo registrar localmente despues de haber debitado: revierte el debito
+     * con un deposito compensatorio y deja constancia en {@link MovementCompensation} para poder
+     * rechazar un reintento con la misma clave (ver {@link #executeMovementOrRejectReplay}). Si
+     * la propia compensacion fallara, es el unico caso real de inconsistencia posible: se loguea
+     * como fallo critico para revision manual, pero igual se propaga el error original.
+     */
+    private Mono<MovementResponse> compensateDebit(
+            Card card, BigDecimal amount, String idempotencyKey, Throwable cause) {
+        log.error("Compra con debito fallo tras debitar la cuenta {} - compensando el debito. "
+                + "idempotencyKey={}", card.getAccountId(), idempotencyKey, cause);
+        Mono<Void> compensation = accountClient
+                .deposit(card.getAccountId(), amount, idempotencyKey + ":compensation")
+                .doOnSuccess(v -> log.warn(
+                        "Compensacion aplicada: se revirtio el debito de {} en la cuenta {}",
+                        amount, card.getAccountId()))
+                .then(Mono.defer(() -> recordCompensation(card.getId(), amount, idempotencyKey)))
+                .onErrorResume(compensationFailure -> {
+                    log.error("FALLO CRITICO: no se pudo compensar la compra con debito de la "
+                            + "cuenta {} (idempotencyKey={}) - queda con el debito aplicado sin "
+                            + "revertir, requiere revision manual", card.getAccountId(),
+                            idempotencyKey, compensationFailure);
+                    return Mono.empty();
+                })
+                .then();
+        return compensation.then(Mono.<MovementResponse>error(cause));
+    }
+
+    private Mono<MovementCompensation> recordCompensation(
+            String cardId, BigDecimal amount, String idempotencyKey) {
+        MovementCompensation record = MovementCompensation.builder()
+                .cardId(cardId)
+                .amount(amount)
+                .timestamp(Instant.now())
+                .idempotencyKey(idempotencyKey)
+                .build();
+        return movementCompensationRepository.save(record);
+    }
+
+    private Mono<Card> findEntityById(String id) {
         return cardRepository.findById(id)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new CardNotFoundException(id))));
     }
@@ -211,9 +357,10 @@ public class CardServiceImpl implements CardService {
      * Consumo: filtro atomico usedAmount &lt;= (creditLimit - amount), para no superar nunca el
      * limite. Pago: filtro atomico usedAmount &gt;= amount, para no pagar mas de lo adeudado.
      * Ambos casos son comparaciones simples campo-vs-constante, seguras de expresar como
-     * Criteria de Mongo sin necesitar $expr.
+     * Criteria de Mongo sin necesitar $expr. Solo aplica a CREDIT (DEBIT se maneja aparte, ver
+     * siguiente paso).
      */
-    private Mono<CreditCard> applyMovement(CreditCard card, BigDecimal amount, MovementType type) {
+    private Mono<Card> applyMovement(Card card, BigDecimal amount, MovementType type) {
         Query query = Query.query(Criteria.where("_id").is(card.getId()));
         Update update = new Update().currentDate("updatedAt");
 
@@ -228,7 +375,7 @@ public class CardServiceImpl implements CardService {
 
         FindAndModifyOptions options = FindAndModifyOptions.options().returnNew(true);
         return mongoTemplate
-                .findAndModify(query, update, options, CreditCard.class)
+                .findAndModify(query, update, options, Card.class)
                 .switchIfEmpty(Mono.defer(() -> type == MovementType.CONSUMPTION
                         ? Mono.error(new InsufficientCreditException(card.getId()))
                         : Mono.error(new InvalidBusinessRuleException(
@@ -237,7 +384,7 @@ public class CardServiceImpl implements CardService {
     }
 
     private Mono<Movement> recordMovement(
-            CreditCard card, BigDecimal amount, String idempotencyKey, MovementType type) {
+            Card card, BigDecimal amount, String idempotencyKey, MovementType type) {
         Movement movement = Movement.builder()
                 .cardId(card.getId())
                 .type(type)

@@ -8,6 +8,7 @@ import com.bootcamp.cardservice.dto.CardRequest;
 import com.bootcamp.cardservice.dto.CardResponse;
 import com.bootcamp.cardservice.exception.CardNotFoundException;
 import com.bootcamp.cardservice.exception.GlobalExceptionHandler;
+import com.bootcamp.cardservice.model.CardType;
 import com.bootcamp.cardservice.service.CardService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -31,8 +32,8 @@ class CardControllerTest {
     private CardService cardService;
 
     private CardResponse sampleResponse() {
-        return new CardResponse("card1", "cust1", new BigDecimal("500.00"), BigDecimal.ZERO,
-                new BigDecimal("500.00"), Instant.now(), Instant.now());
+        return new CardResponse("card1", "cust1", CardType.CREDIT, new BigDecimal("500.00"),
+                BigDecimal.ZERO, new BigDecimal("500.00"), null, Instant.now(), Instant.now());
     }
 
     @Test
@@ -41,7 +42,7 @@ class CardControllerTest {
 
         webTestClient.post().uri("/cards")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(new CardRequest("cust1", new BigDecimal("500.00")))
+                .bodyValue(new CardRequest("cust1", CardType.CREDIT, new BigDecimal("500.00"), null))
                 .exchange()
                 .expectStatus().isCreated()
                 .expectBody()
