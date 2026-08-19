@@ -1,0 +1,297 @@
+openapi: 3.1.0
+info:
+  title: card-service
+  description: "Tarjetas de credito (consumos/pagos contra limite) y de debito (Entrega\
+    \ 2: compras que debitan una cuenta bancaria real)."
+  version: v1
+servers:
+- url: http://localhost:8084
+  description: Generated server url
+paths:
+  /cards/{id}:
+    get:
+      tags:
+      - card-controller
+      operationId: findById
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CardResponse"
+    put:
+      tags:
+      - card-controller
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardUpdateRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CardResponse"
+    delete:
+      tags:
+      - card-controller
+      operationId: delete
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+  /cards:
+    get:
+      tags:
+      - card-controller
+      operationId: findAll
+      parameters:
+      - name: customerId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CardResponse"
+    post:
+      tags:
+      - card-controller
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CardResponse"
+  /cards/{id}/payments:
+    post:
+      tags:
+      - card-controller
+      operationId: pay
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MovementRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MovementResponse"
+  /cards/{id}/consumptions:
+    post:
+      tags:
+      - card-controller
+      operationId: consume
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MovementRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MovementResponse"
+  /cards/{id}/movements:
+    get:
+      tags:
+      - card-controller
+      operationId: findMovements
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MovementResponse"
+  /cards/exists:
+    get:
+      tags:
+      - card-controller
+      operationId: existsForCustomer
+      parameters:
+      - name: customerId
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: boolean
+components:
+  schemas:
+    CardUpdateRequest:
+      type: object
+      properties:
+        creditLimit:
+          type: number
+          minimum: 0.0
+      required:
+      - creditLimit
+    CardResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        customerId:
+          type: string
+        cardType:
+          type: string
+          enum:
+          - CREDIT
+          - DEBIT
+        creditLimit:
+          type: number
+        usedAmount:
+          type: number
+        availableCredit:
+          type: number
+        accountId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CardRequest:
+      type: object
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+        cardType:
+          type: string
+          enum:
+          - CREDIT
+          - DEBIT
+        creditLimit:
+          type: number
+          minimum: 0.0
+        accountId:
+          type: string
+      required:
+      - cardType
+      - customerId
+    MovementRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+          minimum: 0.0
+      required:
+      - amount
+    MovementResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        cardId:
+          type: string
+        type:
+          type: string
+          enum:
+          - CONSUMPTION
+          - PAYMENT
+        amount:
+          type: number
+        usedAmountAfter:
+          type: number
+        timestamp:
+          type: string
+          format: date-time
